@@ -1,0 +1,153 @@
+//@version=6
+indicator("My Traffic Trader Clone v2", shorttitle="Trafficv2", overlay=true, max_labels_count=500)
+
+// === INPUTS ===
+useHeikinAshi      = input.bool(false, "Use Heikin Ashi Candles")
+useEMA9            = input.bool(true,  "Show EMA 9")
+useEMA20           = input.bool(true,  "Show EMA 20")
+useEMA50           = input.bool(true,  "Show EMA 50")
+useEMA200          = input.bool(true,  "Show EMA 200")
+useEMA200Labels    = input.bool(true,  "EMA 200 Price Labels")
+useGaussianChannel = input.bool(true,  "Show Gaussian Channel")
+useTrafficLights   = input.bool(true,  "Show Traffic Lights")
+useBGHighlight     = input.bool(true,  "Background Color Cue")
+
+src        = input.source(close, "Source")
+ema9_len   = input.int(9,   "EMA 9 Length")
+ema20_len  = input.int(20,  "EMA 20 Length")
+ema50_len  = input.int(50,  "EMA 50 Length")
+ema200_len = input.int(200, "EMA 200 Length")
+
+// RSI
+rsi_len = input.int(14, "RSI Length")
+rsi     = ta.rsi(src, rsi_len)
+
+// MACD
+macd_fast   = input.int(12, "MACD Fast Length")
+macd_slow   = input.int(26, "MACD Slow Length")
+macd_signal = input.int(9,  "MACD Signal Length")
+[macdLine, signalLine, hist] = ta.macd(src, macd_fast, macd_slow, macd_signal)
+
+// Gaussian Channel (approx)
+gc_source      = input.source(hl2, "Gaussian Source")
+gc_sampling    = input.int(25, "Gaussian Sampling Period")
+gc_mult        = input.float(1.414, "Filtered True Range Multiplier")
+gc_reduced_lag = input.bool(true, "Reduced Lag Mode")
+
+// === CALCULATIONS ===
+// EMAs
+ema9   = ta.ema(src, ema9_len)
+ema20  = ta.ema(src, ema20_len)
+ema50  = ta.ema(src, ema50_len)
+ema200 = ta.ema(src, ema200_len)
+
+// Gaussian band
+gc_filter     = ta.ema(gc_source, gc_sampling)
+atr_val       = ta.atr(gc_sampling)
+high_band_raw = gc_filter + (atr_val * gc_mult)
+low_band_raw  = gc_filter - (atr_val * gc_mult)
+
+high_band = gc_reduced_lag ? (high_band_raw + close) / 2 : high_band_raw
+low_band  = gc_reduced_lag ? (low_band_raw  + close) / 2 : low_band_raw
+
+// === TRAFFIC CONDITIONS ===
+bull_condition =
+     ta.crossover(ema9, ema20) and
+     rsi > 50 and
+     macdLine > signalLine and
+     close > ema200 and
+     close > low_band
+
+bear_condition =
+     ta.crossunder(ema9, ema20) and
+     rsi < 50 and
+     macdLine < signalLine and
+     close < ema200 and
+     close < high_band
+
+neutral_condition = not bull_condition and not bear_condition
+
+// === HEIKIN ASHI (visual only) ===
+var float ha_open = na
+ha_close = (open + high + low + close) / 4
+ha_open  := nz(ha_open[1], open[1]) + (ha_close[1] - nz(ha_open[1], open[1])) / 2
+ha_high  = math.max(high, math.max(ha_open, ha_close))
+ha_low   = math.min(low,  math.min(ha_open, ha_close))
+
+ha_color = useHeikinAshi ? (ha_close > ha_open ? color.new(color.green, 0) : color.new(color.red, 0)) : na
+
+plotcandle(
+     useHeikinAshi ? ha_open  : na,
+     useHeikinAshi ? ha_high  : na,
+     useHeikinAshi ? ha_low   : na,
+     useHeikinAshi ? ha_close : na,
+     title       = "Heikin Ashi",
+     color       = ha_color,
+     wickcolor   = ha_color,
+     bordercolor = ha_color)
+
+// === PLOT EMAs ===
+plot(useEMA9   ? ema9   : na, color=color.new(color.lime,   0), linewidth=2, title="EMA 9")
+plot(useEMA20  ? ema20  : na, color=color.new(color.yellow, 0), linewidth=2, title="EMA 20")
+plot(useEMA50  ? ema50  : na, color=color.new(color.red,    0), linewidth=2, title="EMA 50")
+plot(useEMA200 ? ema200 : na, color=color.new(color.orange, 0), linewidth=2, title="EMA 200")
+
+// EMA 200 labels
+if useEMA200 and useEMA200Labels
+    label.new(
+         bar_index,
+         ema200,
+         text      = str.tostring(ema200, "#.##"),
+         style     = label.style_label_left,
+         color     = color.new(color.green, 0),
+         textcolor = color.white)
+
+// === GAUSSIAN CHANNEL ===
+plot(useGaussianChannel ? high_band : na, color=color.new(color.green, 40), title="Gaussian High Band")
+plot(useGaussianChannel ? low_band  : na, color=color.new(color.red,   40), title="Gaussian Low Band")
+
+// === TRAFFIC LIGHTS ON PRICE ===
+lightOffset = 0  // change to 1 or 2 if you want them slightly shifted
+
+plotshape(
+     useTrafficLights and bull_condition,
+     title    = "Buy (Green)",
+     location = location.belowbar,
+     color    = color.green,
+     style    = shape.circle,
+     size     = size.tiny,
+     offset   = lightOffset)
+
+plotshape(
+     useTrafficLights and bear_condition,
+     title    = "Sell (Red)",
+     location = location.abovebar,
+     color    = color.red,
+     style    = shape.circle,
+     size     = size.tiny,
+     offset   = lightOffset)
+
+plotshape(
+     useTrafficLights and neutral_condition,
+     title    = "Caution (Yellow)",
+     location = location.belowbar,
+     color    = color.yellow,
+     style    = shape.circle,
+     size     = size.tiny,
+     offset   = lightOffset)
+
+// === BACKGROUND COLOR CUE ===
+bgcolor(
+  useBGHighlight ?
+     (bull_condition ? color.new(color.green, 90) :
+      bear_condition ? color.new(color.red,   90) :
+      color.new(color.yellow, 92))
+  : na)
+
+// === READY LABEL TABLE (BOTTOM CENTER) ===
+var table readyTable = table.new(position.bottom_center, 1, 1, border_width=1, border_color=color.white, bgcolor=color.black)
+
+if barstate.islast
+    ready_text  = bull_condition ? "READY TO BUY"  : bear_condition ? "READY TO SELL" : "CAUTION"
+    ready_color = bull_condition ? color.green     : bear_condition ? color.red       : color.yellow
+    table.cell(readyTable, 0, 0, ready_text, bgcolor=ready_color, text_color=color.white, text_size=size.normal)
